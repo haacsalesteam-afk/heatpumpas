@@ -654,7 +654,6 @@ def show_admin_view():
     f_df = pd.DataFrame()
     staff_roles = ["AS팀", "영업팀", "하이에어공조"]
     report_roles = staff_roles + ["대리점"]   # ✅ AS REPORT 작성 가능 권한 (대리점 추가)
-    can_write_report = (auth_level in report_roles) or ("대리점" in auth_level) or (auth_level != "QM팀")
 
     # ==========================================
     # 모드 1: AS 접수 내역 (신규 처리)
@@ -1086,70 +1085,9 @@ def show_admin_view():
                                 for u in test_urls: st.image(u, use_container_width=True)
                         else: st.caption("사진 없음")
 
-        # --- 설치공사 & 시운전 내역 입력 폼 ---
-        if auth_level not in staff_roles and not sel_equips.empty:
-            with st.expander("🛠️ 설치공사 내역 입력 (대리점 전용)", expanded=False):
-                with st.form("install_form"):
-                    ic1, ic2, ic3, ic4 = st.columns(4)
-                    i_main, i_heat, i_load, i_pump_note = ic1.text_input("메인전원(SQ)"), ic2.text_input("열원/규격"), ic3.text_input("부하/규격"), ic4.text_input("비고(펌프)")
-                    ic5, ic6, ic7 = st.columns(3)
-                    i_circ, i_pipe, i_cond = ic5.text_input("순환방식"), ic6.text_input("배관재질(규격)"), ic7.text_input("사용조건(냉/난방)")
-                    ic8, ic9, ic10 = st.columns(3)
-                    i_installer, i_worker, i_note2 = ic8.text_input("시공대리점(필수)", value=user_company), ic9.text_input("시공자명(필수)"), ic10.text_input("비고(설치)")
-                    inst_photo_files = st.file_uploader("현장 사진", type=['jpg', 'png', 'jpeg'], accept_multiple_files=True)
-                    
-                    btn_col1, btn_col2 = st.columns(2)
-                    submit_inst = btn_col1.form_submit_button("설치공사 데이터 저장")
-                    cancel_inst = btn_col2.form_submit_button("취소")
-                    
-                    if cancel_inst:
-                        st.rerun()
-                    
-                    if submit_inst:
-                        if not i_installer.strip() or not i_worker.strip(): st.error("필수 값을 입력하세요.")
-                        else:
-                            with st.spinner("업로드 중..."):
-                                safe_wo = str(sel_equips['제조오더'].iloc[0]).replace("/", "_")
-                                inst_photo_urls = [cloudinary.uploader.upload(f, folder=f"INSTALL_PHOTOS/{safe_wo}", resource_type="image").get("secure_url") for f in inst_photo_files] if inst_photo_files else []
-                                update_data = [safe_text(x) for x in [i_main, i_heat, i_load, i_pump_note, i_circ, i_pipe, i_cond, f"{i_installer.strip()} / {i_worker.strip()}", i_note2]]
-                                for idx in sel_equips.index:
-                                    # 열 삽입 반영 범위 이동: Y:AG
-                                    ws_equip.update(f"Y{c_df.loc[idx, 'row_index']}:AG{c_df.loc[idx, 'row_index']}", [update_data])
-                                    # 열 삽입 반영 설치사진: AX
-                                    if inst_photo_urls: ws_equip.update(f"AX{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(inst_photo_urls) + "'"]])
-                                st.success("설치 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
-
-            with st.expander("⚙️ 시운전 내역 입력 (대리점 전용)", expanded=False):
-                with st.form("testrun_form"):
-                    tc1, tc2, tc3, tc4 = st.columns(4)
-                    t_time, t_plow, t_phigh, t_amp = tc1.text_input("가동시간"), tc2.text_input("압력셋팅(저압)"), tc3.text_input("압력셋팅(고압)"), tc4.text_input("기동전류(A)")
-                    tc5, tc6, tc7 = st.columns(3)
-                    t_tload, t_theat, t_note = tc5.text_input("입출수 물온도(부하)"), tc6.text_input("입출수 물온도(열원)"), tc7.text_input("비고(시운전)")
-                    test_photo_files = st.file_uploader("시운전 사진", type=['jpg', 'png', 'jpeg'], accept_multiple_files=True)
-                    
-                    btn_col1, btn_col2 = st.columns(2)
-                    submit_test = btn_col1.form_submit_button("시운전 데이터 저장")
-                    cancel_test = btn_col2.form_submit_button("취소")
-                    
-                    if cancel_test:
-                        st.rerun()
-                        
-                    if submit_test:
-                        with st.spinner("저장 중..."):
-                            safe_wo = str(sel_equips['제조오더'].iloc[0]).replace("/", "_")
-                            test_photo_urls = [cloudinary.uploader.upload(f, folder=f"TESTRUN_PHOTOS/{safe_wo}", resource_type="image").get("secure_url") for f in test_photo_files] if test_photo_files else []
-                            # 오류방지용 데이터 8개 매핑 (AH~AO 구간) -> 마지막 공백문자 추가 
-                            update_data = [safe_text(x) for x in [t_time, t_plow, t_phigh, t_amp, t_tload, t_theat, t_note, ""]]
-                            for idx in sel_equips.index:
-                                # 열 삽입 반영 범위 이동: AH:AO (8칸)
-                                ws_equip.update(f"AH{c_df.loc[idx, 'row_index']}:AO{c_df.loc[idx, 'row_index']}", [update_data])
-                                # 열 삽입 반영 시운전사진: AY
-                                if test_photo_urls: ws_equip.update(f"AY{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(test_photo_urls) + "'"]])
-                        st.success("시운전 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
-
         # --- AS 및 시운전 레포트 작성 영역 ---
-        if auth_level in report_roles and not sel_equips.empty:   # ✅ 대리점 포함
-            with st.expander("📝 보고서 작성하기 (PDF 저장)", expanded=True):
+        if not sel_equips.empty:   # ✅ 권한 문자열 비교 없이, 장비 선택 시 항상 표시 (QM팀은 위에서 st.stop)
+            with st.expander("📝 AS 내역 입력 (SERVICE REPORT / 시운전 보고서 작성)", expanded=(auth_level in staff_roles)):
                 report_type = st.radio("보고서 종류 선택", ["SERVICE REPORT", "시운전 보고서"], horizontal=True)
                 st.divider()
                 
@@ -1314,6 +1252,67 @@ def show_admin_view():
                                     with c_btn2: st.link_button("☁️ 클라우드 원본 문서 조회", pdf_url, use_container_width=True)
                                     st.balloons()
                                 except Exception as e: st.error(f"저장 오류: {e}")
+
+        # --- 설치공사 & 시운전 내역 입력 폼 ---
+        if auth_level not in staff_roles and not sel_equips.empty:
+            with st.expander("🛠️ 설치공사 내역 입력 (대리점 전용)", expanded=False):
+                with st.form("install_form"):
+                    ic1, ic2, ic3, ic4 = st.columns(4)
+                    i_main, i_heat, i_load, i_pump_note = ic1.text_input("메인전원(SQ)"), ic2.text_input("열원/규격"), ic3.text_input("부하/규격"), ic4.text_input("비고(펌프)")
+                    ic5, ic6, ic7 = st.columns(3)
+                    i_circ, i_pipe, i_cond = ic5.text_input("순환방식"), ic6.text_input("배관재질(규격)"), ic7.text_input("사용조건(냉/난방)")
+                    ic8, ic9, ic10 = st.columns(3)
+                    i_installer, i_worker, i_note2 = ic8.text_input("시공대리점(필수)", value=user_company), ic9.text_input("시공자명(필수)"), ic10.text_input("비고(설치)")
+                    inst_photo_files = st.file_uploader("현장 사진", type=['jpg', 'png', 'jpeg'], accept_multiple_files=True)
+                    
+                    btn_col1, btn_col2 = st.columns(2)
+                    submit_inst = btn_col1.form_submit_button("설치공사 데이터 저장")
+                    cancel_inst = btn_col2.form_submit_button("취소")
+                    
+                    if cancel_inst:
+                        st.rerun()
+                    
+                    if submit_inst:
+                        if not i_installer.strip() or not i_worker.strip(): st.error("필수 값을 입력하세요.")
+                        else:
+                            with st.spinner("업로드 중..."):
+                                safe_wo = str(sel_equips['제조오더'].iloc[0]).replace("/", "_")
+                                inst_photo_urls = [cloudinary.uploader.upload(f, folder=f"INSTALL_PHOTOS/{safe_wo}", resource_type="image").get("secure_url") for f in inst_photo_files] if inst_photo_files else []
+                                update_data = [safe_text(x) for x in [i_main, i_heat, i_load, i_pump_note, i_circ, i_pipe, i_cond, f"{i_installer.strip()} / {i_worker.strip()}", i_note2]]
+                                for idx in sel_equips.index:
+                                    # 열 삽입 반영 범위 이동: Y:AG
+                                    ws_equip.update(f"Y{c_df.loc[idx, 'row_index']}:AG{c_df.loc[idx, 'row_index']}", [update_data])
+                                    # 열 삽입 반영 설치사진: AX
+                                    if inst_photo_urls: ws_equip.update(f"AX{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(inst_photo_urls) + "'"]])
+                                st.success("설치 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
+
+            with st.expander("⚙️ 시운전 내역 입력 (대리점 전용)", expanded=False):
+                with st.form("testrun_form"):
+                    tc1, tc2, tc3, tc4 = st.columns(4)
+                    t_time, t_plow, t_phigh, t_amp = tc1.text_input("가동시간"), tc2.text_input("압력셋팅(저압)"), tc3.text_input("압력셋팅(고압)"), tc4.text_input("기동전류(A)")
+                    tc5, tc6, tc7 = st.columns(3)
+                    t_tload, t_theat, t_note = tc5.text_input("입출수 물온도(부하)"), tc6.text_input("입출수 물온도(열원)"), tc7.text_input("비고(시운전)")
+                    test_photo_files = st.file_uploader("시운전 사진", type=['jpg', 'png', 'jpeg'], accept_multiple_files=True)
+                    
+                    btn_col1, btn_col2 = st.columns(2)
+                    submit_test = btn_col1.form_submit_button("시운전 데이터 저장")
+                    cancel_test = btn_col2.form_submit_button("취소")
+                    
+                    if cancel_test:
+                        st.rerun()
+                        
+                    if submit_test:
+                        with st.spinner("저장 중..."):
+                            safe_wo = str(sel_equips['제조오더'].iloc[0]).replace("/", "_")
+                            test_photo_urls = [cloudinary.uploader.upload(f, folder=f"TESTRUN_PHOTOS/{safe_wo}", resource_type="image").get("secure_url") for f in test_photo_files] if test_photo_files else []
+                            # 오류방지용 데이터 8개 매핑 (AH~AO 구간) -> 마지막 공백문자 추가 
+                            update_data = [safe_text(x) for x in [t_time, t_plow, t_phigh, t_amp, t_tload, t_theat, t_note, ""]]
+                            for idx in sel_equips.index:
+                                # 열 삽입 반영 범위 이동: AH:AO (8칸)
+                                ws_equip.update(f"AH{c_df.loc[idx, 'row_index']}:AO{c_df.loc[idx, 'row_index']}", [update_data])
+                                # 열 삽입 반영 시운전사진: AY
+                                if test_photo_urls: ws_equip.update(f"AY{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(test_photo_urls) + "'"]])
+                        st.success("시운전 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
 
 # ==========================================
 # 🌟 라우팅 (길잡이) - URL 파라미터로 화면 분기
