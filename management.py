@@ -624,7 +624,8 @@ def show_admin_view():
         st.stop()
 
     user_info = st.session_state['user_info']
-    auth_level, user_company = user_info.get('구분', user_info.get('권한', '')), user_info.get('업체명', '')
+    auth_level = str(user_info.get('구분', user_info.get('권한', ''))).strip()   # ✅ 공백 제거
+    user_company = str(user_info.get('업체명', '')).strip()
 
     col1, col2 = st.columns([8, 2])
     col1.markdown(f"### 🔲 장비 관리 시스템 (접속: {user_company})")
@@ -653,6 +654,7 @@ def show_admin_view():
     f_df = pd.DataFrame()
     staff_roles = ["AS팀", "영업팀", "하이에어공조"]
     report_roles = staff_roles + ["대리점"]   # ✅ AS REPORT 작성 가능 권한 (대리점 추가)
+    can_write_report = (auth_level in report_roles) or ("대리점" in auth_level) or (auth_level != "QM팀")
 
     # ==========================================
     # 모드 1: AS 접수 내역 (신규 처리)
