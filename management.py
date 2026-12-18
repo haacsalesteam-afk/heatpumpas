@@ -93,15 +93,13 @@ def create_service_report_pdf(report_type, data, work_details, customer_sig_path
 
         y_chk = 81
         pdf.set_xy(10, y_chk-1.5); pdf.cell(20, 6, "요금청구 :")
-        is_cust = "고객" in data.get('charge_type', '')
-        draw_chk(32, y_chk, f"고객(PO No: {data.get('po_no','') if is_cust else '                '})", is_cust)
-        draw_chk(90, y_chk, "유상", data.get('charge_type') == "유상")
-        draw_chk(110, y_chk, "무상", data.get('charge_type') == "무상")
+        draw_chk(32, y_chk, "유상", data.get('charge_type') == "유상")
+        draw_chk(55, y_chk, "무상", data.get('charge_type') == "무상")
 
-        # ✅ 유상 건 청구금액 표시 (작업구분 줄 오른쪽 빈 공간)
-        if data.get('charge_type') == "유상" and int(data.get('charge_amount', 0) or 0) > 0:
+        # ✅ 청구금액 표시 (유상: 입력금액 / 무상: 0원) - 작업구분 줄 오른쪽 빈 공간
+        if data.get('charge_type') in ("유상", "무상"):
             pdf.set_xy(130, 72.5)
-            pdf.cell(70, 6, f"청구금액 : {int(data['charge_amount']):,}원", align='R')
+            pdf.cell(70, 6, f"청구금액 : {int(data.get('charge_amount', 0) or 0):,}원", align='R')
     else:
         y_chk = 74
         pdf.set_xy(10, y_chk-1.5); pdf.cell(20, 6, "작업구분 :")
@@ -1124,6 +1122,18 @@ def show_admin_view():
                 if not sel_equips.empty:
                     equip_ref_default = str(c_df.loc[sel_equips.index[0], '냉매']).replace("'", "").strip()
                         
+                # ✅ 요금구분은 폼 밖에 둬야 선택 즉시 금액 입력칸이 바뀜 (무상 → 0원 고정)
+                charge_type = ""
+                charge_amount = 0
+                if report_type == "SERVICE REPORT":
+                    st.markdown("**구분**")
+                    charge_type = st.radio("구분", ["유상", "무상"], horizontal=True, key="charge_type_radio", label_visibility="collapsed")
+                    if charge_type == "무상":
+                        st.number_input("청구금액(원)", value=0, disabled=True, key="charge_amt_free", help="무상은 0원으로 고정됩니다.")
+                        charge_amount = 0
+                    else:
+                        charge_amount = st.number_input("청구금액(원) (필수)", min_value=0, step=1000, value=0, key="charge_amt_paid")
+
                 with st.form("service_report_form"):
                     use_cust_photos = False
                     if customer_photo_urls:
@@ -1144,17 +1154,10 @@ def show_admin_view():
                     report_equip = st.radio("장비구분 선택", eq_options, index=eq_options.index(default_eq_val) if default_eq_val in eq_options else 6, horizontal=True, label_visibility="collapsed")
 
                     wk_1 = wk_2 = wk_3 = wk_4 = False
-                    charge_type = po_no = ""
-                    charge_amount = 0
                     if report_type == "SERVICE REPORT":
                         st.markdown("**작업구분**")
                         work_cols = st.columns(6)
                         wk_1, wk_2, wk_3, wk_4 = work_cols[0].checkbox("하자처리(전장)"), work_cols[1].checkbox("기계"), work_cols[2].checkbox("설비"), work_cols[3].checkbox("기타")
-                        charge_type = st.radio("요금구분", ["고객", "유상", "무상"], horizontal=True)
-                        # ✅ 폼 안에서는 라디오 선택 즉시 화면이 갱신되지 않으므로 두 입력칸을 항상 표시
-                        pc1, pc2 = st.columns(2)
-                        po_no = pc1.text_input("PO No (요금구분이 '고객'일 때)")
-                        charge_amount = pc2.number_input("청구금액(원) (요금구분이 '유상'일 때 필수)", min_value=0, step=1000, value=0)
                     else: st.checkbox("☑ 시운전 (자동 선택됨)", value=True, disabled=True)
 
                     ref_options = ["R-22", "R-407C", "R-134A", "A-507", "기타/선택안함"]
@@ -1222,10 +1225,10 @@ def show_admin_view():
                                 report_data = {
                                     "site_name": site_name, "rcv_date": rcv_date, "manager_info": manager_info, "end_date": end_date, 
                                     "equip_info": equip_info, "report_equip": report_equip, "work_checked": [w for w in work_checked if w], 
-                                    "charge_type": charge_type, "po_no": po_no, "ref_type": ref_type, "engineer_cnt": engineer_cnt,
+                                    "charge_type": charge_type, "po_no": "", "ref_type": ref_type, "engineer_cnt": engineer_cnt,
                                     "start_time": start_time.strftime("%H:%M"), "end_time": end_time.strftime("%H:%M"),
                                     "satisfaction": satisfaction, "constructor": constructor, "requests": requests_text, "emp_name": emp_name,
-                                    "charge_amount": int(charge_amount) if is_paid else 0   # ✅ 유상 청구금액
+                                    "charge_amount": int(charge_amount) if report_type == "SERVICE REPORT" else 0   # ✅ 유상: 입력금액 / 무상: 0
                                 }
                                 
                                 try:
@@ -1242,7 +1245,7 @@ def show_admin_view():
                                     
                                     # ✅ 맨 끝(I열)에 청구금액 추가 (유상 건만 값 입력)
                                     new_row = [datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), sel_cust, ref_type, f"[{report_type}] 장비: {equip_info_str} / 내용: {edited_work.iloc[0]['작업내용']} 외", emp_name, user_info['업체명'], "\n".join(all_photo_urls), pdf_url,
-                                               str(int(charge_amount)) if is_paid else ""]
+                                               str(int(charge_amount)) if report_type == "SERVICE REPORT" else ""]
                                     sh.worksheet("AS내역").append_row([safe_text(i) for i in new_row])
                                     if req_idx_to_update: sh.worksheet("AS접수현황").update_cell(req_idx_to_update, 9, "처리완료")
                                     
