@@ -97,6 +97,11 @@ def create_service_report_pdf(report_type, data, work_details, customer_sig_path
         draw_chk(32, y_chk, f"고객(PO No: {data.get('po_no','') if is_cust else '                '})", is_cust)
         draw_chk(90, y_chk, "유상", data.get('charge_type') == "유상")
         draw_chk(110, y_chk, "무상", data.get('charge_type') == "무상")
+
+        # ✅ 유상 건 청구금액 표시 (작업구분 줄 오른쪽 빈 공간)
+        if data.get('charge_type') == "유상" and int(data.get('charge_amount', 0) or 0) > 0:
+            pdf.set_xy(130, 72.5)
+            pdf.cell(70, 6, f"청구금액 : {int(data['charge_amount']):,}원", align='R')
     else:
         y_chk = 74
         pdf.set_xy(10, y_chk-1.5); pdf.cell(20, 6, "작업구분 :")
@@ -385,13 +390,14 @@ def load_as_data():
         ws_as = sh.worksheet("AS내역")
         data = ws_as.get_all_values()
         if len(data) < 2: return pd.DataFrame()
-        header_names = ["일시", "고객명", "냉매", "작업내용", "담당자", "업체명", "사진링크", "PDF링크"]
+        # ✅ 청구금액 컬럼 추가 (AS내역 시트 I열)
+        header_names = ["일시", "고객명", "냉매", "작업내용", "담당자", "업체명", "사진링크", "PDF링크", "청구금액"]
         start_idx = 1
         for i, r in enumerate(data):
             if "일시" in str(r) or "고객명" in str(r):
                 start_idx = i + 1
                 break
-        return pd.DataFrame([row + [""]*(8-len(row)) for row in data[start_idx:]], columns=header_names)
+        return pd.DataFrame([row[:9] + [""]*(9-len(row)) for row in data[start_idx:]], columns=header_names)
     except: return pd.DataFrame()
 
 @st.cache_data(ttl=30)
@@ -630,7 +636,7 @@ def show_admin_view():
     # -----------------------------------------------------------------
     # 🌟 🚨 화면 모드 분리 (영업팀은 무조건 전체 내역)
     # -----------------------------------------------------------------
-    as_view_roles = ["AS팀", "하이에어공조"]
+    as_view_roles = ["AS팀", "하이에어공조", "대리점"]   # ✅ 대리점 추가
     if auth_level in as_view_roles:
         as_view_mode = st.radio(
             "화면 모드",
@@ -646,6 +652,7 @@ def show_admin_view():
     show_detail = False
     f_df = pd.DataFrame()
     staff_roles = ["AS팀", "영업팀", "하이에어공조"]
+    report_roles = staff_roles + ["대리점"]   # ✅ AS REPORT 작성 가능 권한 (대리점 추가)
 
     # ==========================================
     # 모드 1: AS 접수 내역 (신규 처리)
@@ -657,6 +664,21 @@ def show_admin_view():
             "③ 하단 **보고서 작성** → ④ 저장 시 **처리완료**"
         )
         req_df = load_as_requests()
+
+        # ✅ 대리점 계정은 본인 대리점 장비의 접수 건만 표시
+        if auth_level == "대리점" and not req_df.empty:
+            my_wos = set()
+            for s_name in ["해수열", "폐수열", "공기열", "건조기(김공장)", "어선용"]:
+                _df = load_sheet_data(s_name)
+                if not _df.empty:
+                    my_wos.update(
+                        _df[_df['대리점'] == user_company]['제조오더']
+                        .astype(str).str.replace(r"^'", "", regex=True).str.strip().tolist()
+                    )
+            req_df = req_df[req_df['제조오더'].apply(
+                lambda x: any(w.strip() in my_wos for w in str(x).split(','))
+            )]
+
         if not req_df.empty:
             pending = enrich_as_requests_display(req_df[req_df['처리상태'] == '접수대기'].copy())
             completed = enrich_as_requests_display(req_df[req_df['처리상태'] == '처리완료'].copy())
@@ -712,7 +734,8 @@ def show_admin_view():
                             equipment_type = found_sheet
                             df_equip = load_sheet_data(equipment_type)
                             ws_equip = sh.worksheet(equipment_type)
-                            f_df = df_equip
+                            # ✅ 대리점은 본인 대리점 장비만 대상으로
+                            f_df = df_equip[df_equip['대리점'] == user_company] if auth_level == "대리점" else df_equip
                             m_row = df_equip[df_equip['제조오더'] == target_wo].iloc[0]
                             sel_cust = m_row['고객명']
                             show_detail = True
@@ -873,7 +896,7 @@ def show_admin_view():
                                             final = parse_urls_safe(str(target_df.loc[idx, 'QM사진']))
                                             if qm_photo_urls: final.extend(qm_photo_urls)
                                             # 열 삽입 반영 QM사진: AW
-                                            if final: ws_equip.update(f"AW{target_df.loc[idx, 'row_index']}", [[f"'{' \n '.join(final)}'"]])
+                                            if final: ws_equip.update(f"AW{target_df.loc[idx, 'row_index']}", [["'" + " \n ".join(final) + "'"]])
                                         st.success("데이터 저장 완료!"); st.session_state['qm_edit_mode'] = False; st.cache_data.clear(); st.rerun()
             st.stop()
 
@@ -961,8 +984,8 @@ def show_admin_view():
                     hide_index=True,
                     use_container_width=True,
                 )
-                if auth_level not in staff_roles:
-                    st.caption("※ 접수 처리·보고서 작성은 AS팀·영업팀·본사 계정에서 진행합니다.")
+                if auth_level not in report_roles:
+                    st.caption("※ 접수 처리·보고서 작성은 AS팀·영업팀·본사·대리점 계정에서 진행합니다.")
         
         st.markdown("#### 📊 등록 장비 상세 제원 및 이력")
         df_as = load_as_data()
@@ -1091,7 +1114,7 @@ def show_admin_view():
                                     # 열 삽입 반영 범위 이동: Y:AG
                                     ws_equip.update(f"Y{c_df.loc[idx, 'row_index']}:AG{c_df.loc[idx, 'row_index']}", [update_data])
                                     # 열 삽입 반영 설치사진: AX
-                                    if inst_photo_urls: ws_equip.update(f"AX{c_df.loc[idx, 'row_index']}", [[f"'\n'.join(inst_photo_urls)"]])
+                                    if inst_photo_urls: ws_equip.update(f"AX{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(inst_photo_urls) + "'"]])
                                 st.success("설치 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
 
             with st.expander("⚙️ 시운전 내역 입력 (대리점 전용)", expanded=False):
@@ -1119,11 +1142,11 @@ def show_admin_view():
                                 # 열 삽입 반영 범위 이동: AH:AO (8칸)
                                 ws_equip.update(f"AH{c_df.loc[idx, 'row_index']}:AO{c_df.loc[idx, 'row_index']}", [update_data])
                                 # 열 삽입 반영 시운전사진: AY
-                                if test_photo_urls: ws_equip.update(f"AY{c_df.loc[idx, 'row_index']}", [[f"'\n'.join(test_photo_urls)"]])
+                                if test_photo_urls: ws_equip.update(f"AY{c_df.loc[idx, 'row_index']}", [["'" + "\n".join(test_photo_urls) + "'"]])
                         st.success("시운전 내역 저장 완료!"); st.cache_data.clear(); st.rerun()
 
         # --- AS 및 시운전 레포트 작성 영역 ---
-        if auth_level in staff_roles and not sel_equips.empty:
+        if auth_level in report_roles and not sel_equips.empty:   # ✅ 대리점 포함
             with st.expander("📝 보고서 작성하기 (PDF 저장)", expanded=True):
                 report_type = st.radio("보고서 종류 선택", ["SERVICE REPORT", "시운전 보고서"], horizontal=True)
                 st.divider()
@@ -1182,12 +1205,16 @@ def show_admin_view():
 
                     wk_1 = wk_2 = wk_3 = wk_4 = False
                     charge_type = po_no = ""
+                    charge_amount = 0
                     if report_type == "SERVICE REPORT":
                         st.markdown("**작업구분**")
                         work_cols = st.columns(6)
                         wk_1, wk_2, wk_3, wk_4 = work_cols[0].checkbox("하자처리(전장)"), work_cols[1].checkbox("기계"), work_cols[2].checkbox("설비"), work_cols[3].checkbox("기타")
                         charge_type = st.radio("요금구분", ["고객", "유상", "무상"], horizontal=True)
-                        po_no = st.text_input("PO No 입력") if charge_type == "고객" else ""
+                        # ✅ 폼 안에서는 라디오 선택 즉시 화면이 갱신되지 않으므로 두 입력칸을 항상 표시
+                        pc1, pc2 = st.columns(2)
+                        po_no = pc1.text_input("PO No (요금구분이 '고객'일 때)")
+                        charge_amount = pc2.number_input("청구금액(원) (요금구분이 '유상'일 때 필수)", min_value=0, step=1000, value=0)
                     else: st.checkbox("☑ 시운전 (자동 선택됨)", value=True, disabled=True)
 
                     ref_options = ["R-22", "R-407C", "R-134A", "A-507", "기타/선택안함"]
@@ -1227,6 +1254,8 @@ def show_admin_view():
                         
                     if submit_report:
                         if not constructor.strip() or not emp_name.strip() or edited_work.empty or not agree_check: st.error("필수값을 모두 채워주세요.")
+                        elif report_type == "SERVICE REPORT" and charge_type == "유상" and charge_amount <= 0:
+                            st.error("🚨 유상 건은 청구금액을 입력해 주세요.")
                         else:
                             edited_work.insert(0, "No", range(1, len(edited_work) + 1))
                             with st.spinner("PDF 리포트 생성 및 사진 데이터 이관 중..."):
@@ -1249,12 +1278,14 @@ def show_admin_view():
                                         except: pass
 
                                 work_checked = ["하자처리(전장)" if wk_1 else "", "기계" if wk_2 else "", "설비" if wk_3 else "", "기타" if wk_4 else ""]
+                                is_paid = (report_type == "SERVICE REPORT" and charge_type == "유상")
                                 report_data = {
                                     "site_name": site_name, "rcv_date": rcv_date, "manager_info": manager_info, "end_date": end_date, 
                                     "equip_info": equip_info, "report_equip": report_equip, "work_checked": [w for w in work_checked if w], 
                                     "charge_type": charge_type, "po_no": po_no, "ref_type": ref_type, "engineer_cnt": engineer_cnt,
                                     "start_time": start_time.strftime("%H:%M"), "end_time": end_time.strftime("%H:%M"),
-                                    "satisfaction": satisfaction, "constructor": constructor, "requests": requests_text, "emp_name": emp_name
+                                    "satisfaction": satisfaction, "constructor": constructor, "requests": requests_text, "emp_name": emp_name,
+                                    "charge_amount": int(charge_amount) if is_paid else 0   # ✅ 유상 청구금액
                                 }
                                 
                                 try:
@@ -1269,7 +1300,9 @@ def show_admin_view():
                                     pdf_name_cloud = f"{'SR' if report_type == 'SERVICE REPORT' else 'TR'}_{file_wo_str}_{datetime.now().strftime('%Y%m%d%H%M%S')}"
                                     pdf_url = cloudinary.uploader.upload(pdf_bytes, folder="SERVICE_REPORTS", resource_type="raw", public_id=pdf_name_cloud).get("secure_url")
                                     
-                                    new_row = [datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), sel_cust, ref_type, f"[{report_type}] 장비: {equip_info_str} / 내용: {edited_work.iloc[0]['작업내용']} 외", emp_name, user_info['업체명'], "\n".join(all_photo_urls), pdf_url]
+                                    # ✅ 맨 끝(I열)에 청구금액 추가 (유상 건만 값 입력)
+                                    new_row = [datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), sel_cust, ref_type, f"[{report_type}] 장비: {equip_info_str} / 내용: {edited_work.iloc[0]['작업내용']} 외", emp_name, user_info['업체명'], "\n".join(all_photo_urls), pdf_url,
+                                               str(int(charge_amount)) if is_paid else ""]
                                     sh.worksheet("AS내역").append_row([safe_text(i) for i in new_row])
                                     if req_idx_to_update: sh.worksheet("AS접수현황").update_cell(req_idx_to_update, 9, "처리완료")
                                     
